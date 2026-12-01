@@ -16,6 +16,7 @@ public struct SettingsStore {
         static let onboarded    = "onboardingComplete"
         static let resumeOnboarding = "resumeOnboarding"
         static let helperBuild  = "lastRegisteredHelperBuild"
+        static let safetyResume = "safetyResumeWaitingFor"
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -89,5 +90,15 @@ public struct SettingsStore {
 
     public func saveLastHelperBuild(_ build: String) {
         defaults.set(build, forKey: Key.helperBuild)
+    }
+
+    /// A pending safety-pause resume, so it survives a relaunch (e.g. the battery
+    /// running flat during a long power cut). Defaults to none.
+    public func loadSafetyResume() -> SafetyResume {
+        SafetyResume(waitingFor: defaults.string(forKey: Key.safetyResume).flatMap(SafetyResume.Wait.init))
+    }
+
+    public func saveSafetyResume(_ resume: SafetyResume) {
+        defaults.set(resume.waitingFor?.rawValue, forKey: Key.safetyResume)
     }
 }

@@ -254,4 +254,77 @@ final class SafetyEvaluatorTests: XCTestCase {
         XCTAssertTrue(store.loadArmed())
         d.removePersistentDomain(forName: suite)
     }
+
+    // MARK: SafetyResume (manual mode re-enable after a safety pause)
+
+    /// The cutoff and heat pause from the power-cut setup: 30%, not only-while-charging.
+    private var manual: SafetySettings {
+        SafetySettings(lowBatteryThreshold: 30, onlyWhileCharging: false, pauseOnHighThermal: true)
+    }
+
+    private func paused(by reason: SafetyReason) -> SafetyResume {
+        var resume = SafetyResume()
+        resume.paused(by: reason)
+        return resume
+    }
+
+    func testNothingToResumeWithoutAPause() {
+        XCTAssertFalse(SafetyResume().shouldResume(battery: BatteryInfo(percent: 100, onAC: true),
+                                                   thermalSerious: false, settings: manual))
+    }
+
+    func testLowBatteryPauseWaitsForPower() {
+        XCTAssertEqual(paused(by: .lowBattery(30)).waitingFor, .power)
+        XCTAssertEqual(paused(by: .notCharging).waitingFor, .power)
+        XCTAssertEqual(paused(by: .notOnPower).waitingFor, .power)
+        XCTAssertEqual(paused(by: .highThermal).waitingFor, .thermal)
+    }
+
+    /// Power came back: the whole point — the Mac must not stay asleep.
+    func testLowBatteryPauseResumesBackOnPower() {
+        XCTAssertTrue(paused(by: .lowBattery(30)).shouldResume(battery: BatteryInfo(percent: 12, onAC: true),
+                                                               thermalSerious: false, settings: manual))
+    }
+
+    /// Reading above the cutoff on battery (a recalibrated gauge, a rest bounce)
+    /// isn't power returning.
+    func testLowBatteryPauseStaysOffOnBatteryEvenAboveCutoff() {
+        XCTAssertFalse(paused(by: .lowBattery(30)).shouldResume(battery: BatteryInfo(percent: 45, onAC: false),
+                                                                thermalSerious: false, settings: manual))
+    }
+
+    func testLowBatteryPauseStaysOffOnPowerWhileHot() {
+        XCTAssertFalse(paused(by: .lowBattery(30)).shouldResume(battery: BatteryInfo(percent: 50, onAC: true),
+                                                                thermalSerious: true, settings: manual))
+    }
+
+    func testHeatPauseResumesOnceCool() {
+        let resume = paused(by: .highThermal)
+        XCTAssertFalse(resume.shouldResume(battery: BatteryInfo(percent: 80, onAC: true),
+                                           thermalSerious: true, settings: manual))
+        XCTAssertTrue(resume.shouldResume(battery: BatteryInfo(percent: 80, onAC: true),
+                                          thermalSerious: false, settings: manual))
+        // Cooling down on battery is enough, as long as the battery check passes.
+        XCTAssertTrue(resume.shouldResume(battery: BatteryInfo(percent: 80, onAC: false),
+                                          thermalSerious: false, settings: manual))
+        XCTAssertFalse(resume.shouldResume(battery: BatteryInfo(percent: 20, onAC: false),
+                                           thermalSerious: false, settings: manual))
+    }
+
+    /// The user (or auto-off, or auto mode) turning it off clears the intent.
+    func testCancelClearsTheResume() {
+        var resume = paused(by: .lowBattery(30))
+        resume.cancel()
+        XCTAssertNil(resume.waitingFor)
+        XCTAssertFalse(resume.shouldResume(battery: BatteryInfo(percent: 100, onAC: true),
+                                           thermalSerious: false, settings: manual))
+    }
+
+    /// Auto mode re-activates on its own; the manual resume must never fight it.
+    func testNoResumeInAutoMode() {
+        var s = manual
+        s.autoEnableWhenCharging = true
+        XCTAssertFalse(paused(by: .lowBattery(30)).shouldResume(battery: BatteryInfo(percent: 50, onAC: true),
+                                                                thermalSerious: false, settings: s))
+    }
 }

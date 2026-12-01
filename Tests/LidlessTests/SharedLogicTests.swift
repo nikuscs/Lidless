@@ -218,4 +218,29 @@ final class SharedLogicTests: XCTestCase {
         store.saveOnboardingComplete(true)
         XCTAssertTrue(SettingsStore(defaults: defaults).loadOnboardingComplete())
     }
+
+    // MARK: SettingsStore safety resume
+
+    func testSafetyResumeDefaultsToNone() {
+        let suite = "lidless.test.safetyResume.default"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        XCTAssertNil(SettingsStore(defaults: defaults).loadSafetyResume().waitingFor)
+    }
+
+    /// A pause has to survive a relaunch — e.g. the battery running flat mid-cut.
+    func testSafetyResumePersistsAndClears() {
+        let suite = "lidless.test.safetyResume.persist"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let store = SettingsStore(defaults: defaults)
+        var resume = SafetyResume()
+        resume.paused(by: .lowBattery(30))
+        store.saveSafetyResume(resume)
+        XCTAssertEqual(SettingsStore(defaults: defaults).loadSafetyResume().waitingFor, .power)
+        resume.cancel()
+        store.saveSafetyResume(resume)
+        XCTAssertNil(SettingsStore(defaults: defaults).loadSafetyResume().waitingFor)
+        defaults.removePersistentDomain(forName: suite)
+    }
 }

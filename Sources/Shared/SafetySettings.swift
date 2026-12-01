@@ -225,3 +225,52 @@ public enum AutoEnablePolicy {
                                                settings: settings) == nil
     }
 }
+
+/// Manual mode's memory of a safety pause, so keep-awake comes back on by itself
+/// once the reason clears.
+///
+/// Without this a pause is one-way: a long power cut drains the battery to the
+/// cutoff, keep-awake turns off, and when power returns nothing turns it back on
+/// — so a closed-lid Mac goes to sleep and stays unreachable. Only a pause sets
+/// it; any other write (the user, auto-off, auto mode) cancels it, so a Mac the
+/// user switched off stays off.
+public struct SafetyResume: Equatable {
+    /// What the pause was waiting on: external power, or the Mac cooling down.
+    public enum Wait: String {
+        case power
+        case thermal
+    }
+
+    public private(set) var waitingFor: Wait?
+
+    public init(waitingFor: Wait? = nil) {
+        self.waitingFor = waitingFor
+    }
+
+    /// A safety pause just turned keep-awake off.
+    public mutating func paused(by reason: SafetyReason) {
+        switch reason {
+        case .highThermal:                           waitingFor = .thermal
+        case .lowBattery, .notCharging, .notOnPower: waitingFor = .power
+        }
+    }
+
+    /// Something other than a safety pause decided the state; forget the pause.
+    public mutating func cancel() {
+        waitingFor = nil
+    }
+
+    /// Whether keep-awake should come back on now. Only in manual mode (auto mode
+    /// re-activates on its own), and only once every enabled safety check passes
+    /// — after a battery pause that also means being back on external power, so
+    /// a battery that merely reads above the cutoff doesn't count.
+    public func shouldResume(battery: BatteryInfo,
+                             thermalSerious: Bool,
+                             settings: SafetySettings) -> Bool {
+        guard let waitingFor, !settings.autoEnableWhenCharging else { return false }
+        if waitingFor == .power && !battery.onAC { return false }
+        return SafetyEvaluator.reasonToDisable(battery: battery,
+                                               thermalSerious: thermalSerious,
+                                               settings: settings) == nil
+    }
+}

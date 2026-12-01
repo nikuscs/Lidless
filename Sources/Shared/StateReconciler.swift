@@ -23,7 +23,8 @@ public enum ExternalChange: Equatable {
 public enum SetOrigin: Equatable {
     /// The menu-bar toggle, or a control in Settings.
     case user
-    /// Battery or thermal policy pausing keep-awake.
+    /// Battery or thermal policy pausing keep-awake, or resuming it once the
+    /// pause's reason has cleared (see `SafetyResume`).
     case safety
     /// The auto-off timer elapsed.
     case autoOff

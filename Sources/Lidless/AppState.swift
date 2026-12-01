@@ -95,6 +95,7 @@ final class AppState: ObservableObject {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     }
     private var batteryTimer: Timer?
+    private var powerSourceObserver: PowerSourceObserver?
     private var heartbeatTimer: Timer?
     private var autoOffTimer: Timer?
 
@@ -117,6 +118,7 @@ final class AppState: ObservableObject {
         settings = store.load()
         armed = store.loadArmed()
         autoOffMinutes = store.loadAutoOffMinutes()
+        safetyResume = store.loadSafetyResume()
         onboardingComplete = store.loadOnboardingComplete()
         launchAtLogin = loginItem.isEnabled
         refreshHelperStatus()
@@ -134,6 +136,10 @@ final class AppState: ObservableObject {
         // read just established may already have dispatched a write, and clearing
         // that claim here would dispatch a second one for the same decision.
         reconcile()
+        resumeAfterSafetyPauseIfReady()
+        powerSourceObserver = PowerSourceObserver { [weak self] in
+            Task { @MainActor in self?.powerSourceChanged() }
+        }
         batteryTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -209,6 +215,8 @@ final class AppState: ObservableObject {
                 store.saveArmed(armed)
                 cancelAutoOff()
             }
+            safetyResume.cancel()       // auto mode owns re-activation from here
+
             reconcileNow()
         } else if let pending = autoWrite.inFlightTarget {
             // Leaving auto mode with a write still travelling. Its target is where
@@ -242,6 +250,7 @@ final class AppState: ObservableObject {
             // and keep-awake is currently on.
             if wasAuto, isEnabled { armAutoOff() }
             evaluateSafety()
+            resumeAfterSafetyPauseIfReady()
         }
     }
 
@@ -326,6 +335,12 @@ final class AppState: ObservableObject {
     /// another write. See `AutoWriteCoordinator`.
     private var autoWrite = AutoWriteCoordinator()
 
+    /// Manual mode: a safety pause waiting for its reason to clear, so keep-awake
+    /// comes back on by itself (e.g. when power returns after a cut). Persisted.
+    private var safetyResume = SafetyResume() {
+        didSet { store.saveSafetyResume(safetyResume) }
+    }
+
     /// The last-sampled battery state, refreshed by `refreshBattery()`. Shared by
     /// `reconcile()` and `autoWarningReasons` so the two can't disagree.
     private var currentBattery: BatteryInfo {
@@ -386,7 +401,34 @@ final class AppState: ObservableObject {
                                                         settings: settings) {
             // Pass the message through so it survives the async helper callback
             // (which would otherwise clear lastError on success).
+            safetyResume.paused(by: reason)
             setEnabled(false, note: reason.message, origin: .safety)
+        }
+    }
+
+    /// Manual mode: turn keep-awake back on after a safety pause once its reason
+    /// has cleared — back on power after a low-battery pause, cooled down after a
+    /// heat pause. Decides and writes from one snapshot, like the auto path.
+    private func resumeAfterSafetyPauseIfReady() {
+        guard !isEnabled, safetyResume.waitingFor != nil else { return }
+        let conditions = SafetySnapshot(battery: battery.read(),
+                                        thermalSerious: thermalSerious())
+        guard safetyResume.shouldResume(battery: conditions.battery,
+                                        thermalSerious: conditions.thermalSerious,
+                                        settings: settings) else { return }
+        setEnabled(true, origin: .safety, conditions: conditions)
+    }
+
+    /// The power source changed (plugged in, unplugged, battery level step).
+    /// Acted on straight away rather than on the next 30-second tick: when power
+    /// returns after a cut, a closed-lid Mac may only be awake for a moment.
+    private func powerSourceChanged() {
+        if settings.autoEnableWhenCharging {
+            reconcile()
+        } else {
+            refreshBattery()
+            evaluateSafety()
+            resumeAfterSafetyPauseIfReady()
         }
     }
 
@@ -571,6 +613,7 @@ final class AppState: ObservableObject {
     /// auto-off timer or restart the heartbeat on every pass.
     private func adoptSystemState(_ enabled: Bool) {
         isEnabled = enabled
+        if enabled { safetyResume.cancel() }    // on again, by whatever means
         sync.beginMutation()            // supersede every read and write still in flight
         manageHeartbeat()
         updateAutoOff(for: enabled)
@@ -610,6 +653,9 @@ final class AppState: ObservableObject {
         // below. Leaving the claim standing would stall auto mode for a tick or
         // two on a reply that is never coming.
         if origin != .auto { autoWrite.clear() }
+        // Only safety writes leave a pause's resume standing; anything else —
+        // above all the user switching it off — decides the state for itself.
+        if origin != .safety { safetyResume.cancel() }
 
         // Refuse to enable if it would immediately violate the safety policy.
         // Returns before claiming a mutation, so nothing in flight is disturbed —
@@ -643,6 +689,7 @@ final class AppState: ObservableObject {
                 guard let self, self.sync.shouldApply(token) else { return }   // superseded write
                 if ok {
                     self.isEnabled = target
+                    if target { self.safetyResume.cancel() }
                     self.lastError = resultMessage
                     self.manageHeartbeat()
                     self.updateAutoOff(for: target)
@@ -664,6 +711,7 @@ final class AppState: ObservableObject {
             do {
                 try power.setSleepDisabled(target)
                 isEnabled = target
+                if target { safetyResume.cancel() }
                 lastError = resultMessage
                 updateAutoOff(for: target)
                 pendingVerification = PendingVerification(target: target)
@@ -857,6 +905,7 @@ final class AppState: ObservableObject {
         } else {
             refreshBattery()
             evaluateSafety()
+            resumeAfterSafetyPauseIfReady()
         }
     }
 

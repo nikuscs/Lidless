@@ -23,8 +23,12 @@ final class UpdaterController: ObservableObject {
 
     init() {
         // startingUpdater: true begins scheduled background checks immediately.
+        // Only start when a feed is configured: a build without one (this fork)
+        // would otherwise fail to start and pop Sparkle's error alert. Unstarted,
+        // `canCheckForUpdates` stays false and the update controls stay disabled.
+        let hasFeed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil
         controller = SPUStandardUpdaterController(
-            startingUpdater: true,
+            startingUpdater: hasFeed,
             updaterDelegate: nil,
             userDriverDelegate: nil
         )
