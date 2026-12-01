@@ -66,6 +66,11 @@ final class HelperService: NSObject, LidlessHelperProtocol {
     func heartbeat(withReply reply: @escaping (Bool) -> Void) {
         queue.async {
             self.lastHeartbeat = Date()
+            // The app only heartbeats while it holds keep-awake on, so a heartbeat
+            // arms the watchdog too. Otherwise a relaunched app that adopts an
+            // existing "on" state (or a helper restarted by launchd) would hold
+            // the Mac awake with no watchdog behind it.
+            self.keepAwake = true
             reply(true)
         }
     }

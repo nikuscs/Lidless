@@ -4,7 +4,9 @@ import Foundation
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var isEnabled = false
+    @Published var isEnabled = false {
+        didSet { store.saveKeepAwakeOn(isEnabled) }
+    }
     @Published var helperInstalled = false
     @Published var helperNeedsApproval = false
     @Published var batteryDescription = ""
@@ -119,6 +121,8 @@ final class AppState: ObservableObject {
         armed = store.loadArmed()
         autoOffMinutes = store.loadAutoOffMinutes()
         safetyResume = store.loadSafetyResume()
+        // Read before `refreshState()` adopts the live flag and overwrites it.
+        let wasOnBeforeLaunch = store.loadKeepAwakeOn()
         onboardingComplete = store.loadOnboardingComplete()
         launchAtLogin = loginItem.isEnabled
         refreshHelperStatus()
@@ -136,6 +140,7 @@ final class AppState: ObservableObject {
         // read just established may already have dispatched a write, and clearing
         // that claim here would dispatch a second one for the same decision.
         reconcile()
+        restoreAfterRelaunch(wasOn: wasOnBeforeLaunch)
         resumeAfterSafetyPauseIfReady()
         powerSourceObserver = PowerSourceObserver { [weak self] in
             Task { @MainActor in self?.powerSourceChanged() }
@@ -417,6 +422,25 @@ final class AppState: ObservableObject {
                                         thermalSerious: conditions.thermalSerious,
                                         settings: settings) else { return }
         setEnabled(true, origin: .safety, conditions: conditions)
+    }
+
+    /// Manual mode, at launch: put keep-awake back on if the app left it on, and
+    /// make the helper own the flag so its watchdog is armed. See `LaunchRestore`.
+    private func restoreAfterRelaunch(wasOn: Bool) {
+        let conditions = SafetySnapshot(battery: battery.read(),
+                                        thermalSerious: thermalSerious())
+        switch LaunchRestore.action(wasOn: wasOn,
+                                    isOn: isEnabled,
+                                    helperUsable: helperInstalled,
+                                    conditions: conditions,
+                                    settings: settings) {
+        case .none:
+            break
+        case .enable:
+            setEnabled(true, origin: .safety, conditions: conditions)
+        case .waitFor(let reason):
+            safetyResume.paused(by: reason)
+        }
     }
 
     /// The power source changed (plugged in, unplugged, battery level step).

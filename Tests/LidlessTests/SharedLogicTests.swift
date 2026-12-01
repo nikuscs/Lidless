@@ -243,4 +243,19 @@ final class SharedLogicTests: XCTestCase {
         XCTAssertNil(SettingsStore(defaults: defaults).loadSafetyResume().waitingFor)
         defaults.removePersistentDomain(forName: suite)
     }
+
+    /// Remembered across a relaunch so the watchdog switching it off on quit
+    /// doesn't leave a closed-lid Mac asleep for good.
+    func testKeepAwakeOnPersists() {
+        let suite = "lidless.test.keepAwakeOn"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertFalse(store.loadKeepAwakeOn())
+        store.saveKeepAwakeOn(true)
+        XCTAssertTrue(SettingsStore(defaults: defaults).loadKeepAwakeOn())
+        store.saveKeepAwakeOn(false)
+        XCTAssertFalse(SettingsStore(defaults: defaults).loadKeepAwakeOn())
+        defaults.removePersistentDomain(forName: suite)
+    }
 }

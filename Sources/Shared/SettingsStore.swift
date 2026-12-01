@@ -17,6 +17,7 @@ public struct SettingsStore {
         static let resumeOnboarding = "resumeOnboarding"
         static let helperBuild  = "lastRegisteredHelperBuild"
         static let safetyResume = "safetyResumeWaitingFor"
+        static let keepAwakeOn  = "keepAwakeOn"
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -100,5 +101,15 @@ public struct SettingsStore {
 
     public func saveSafetyResume(_ resume: SafetyResume) {
         defaults.set(resume.waitingFor?.rawValue, forKey: Key.safetyResume)
+    }
+
+    /// Whether keep-awake was on the last time the app saw it, so a relaunch can
+    /// restore it after the watchdog turned it off. Defaults to false.
+    public func loadKeepAwakeOn() -> Bool {
+        defaults.bool(forKey: Key.keepAwakeOn)
+    }
+
+    public func saveKeepAwakeOn(_ on: Bool) {
+        defaults.set(on, forKey: Key.keepAwakeOn)
     }
 }
